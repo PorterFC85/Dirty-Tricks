@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 - The settings window now shows Delve redirect targets: inspected tanks, your pet, or the Delve companion.
+- The settings window now updates while it is open, including the tank list, profile line, and Enable Addon checkbox.
+- The forced tank is now saved per character. An existing forced tank moves to the first Rogue or Hunter that logs in.
+- Slash commands now accept capital letters, and a mistyped command shows the help.
+- Group changes that happen close together now share one macro refresh, and other players' pets no longer trigger one.
 - Shared tank detection, class colors, and profile names between the macro and the settings window.
 
 ### Removed

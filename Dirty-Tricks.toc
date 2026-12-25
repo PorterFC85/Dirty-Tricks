@@ -6,6 +6,7 @@
 ## Author: PorterFC85
 ## Version: 2.1.1
 ## SavedVariables: SARDB
+## SavedVariablesPerCharacter: DirtyTricksCharDB
 ## X-License: MIT
 ## X-Category: Rogue, Hunter
 ## X-Website: https://github.com/PorterFC85/dirty-tricks

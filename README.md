@@ -17,9 +17,10 @@ Dirty Tricks automatically creates and updates redirect macros for Rogues and Hu
 - `/dirtytricks` - Toggle the settings window.
 - `/dirtytricks help` - Show command help.
 - `/dirtytricks toggle` - Enable or disable the addon behavior.
-- `/dirtytricks settank <name>` - Force a specific tank name.
+- `/dirtytricks settank <name>` - Force a specific tank name for this character.
 - `/dirtytricks cleartank` - Clear forced tank and return to auto-detection.
 - `/dirtytricks minimap` - Toggle minimap icon visibility.
+- `/dirtytricks delve [on|off]` - Toggle Delve functionality.
 - `/dirtytricks debug` - Print current detection and macro debug details.
 
 ## Version

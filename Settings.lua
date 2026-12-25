@@ -131,7 +131,7 @@ local function CreateSettingsDialog()
     SARDB.enabled = self:GetChecked()
     NotifyPrint("[Dirty Tricks] Addon " .. (SARDB.enabled and "Enabled" or "Disabled"))
     if SARDB.enabled then
-      DirtyTricksRequestUpdateMacros(true)
+      ns.RequestUpdateMacros(true)
     end
   end)
   
@@ -174,7 +174,7 @@ local function CreateSettingsDialog()
   parityCheck:SetChecked(SARDB.preferRaidParityTank)
   parityCheck:SetScript("OnClick", function(self)
     SARDB.preferRaidParityTank = self:GetChecked()
-    DirtyTricksRequestUpdateMacros(false)
+    ns.RequestUpdateMacros(false)
     UpdateTanksDisplay()
     UpdateQuickSelectButtons()
   end)
@@ -189,7 +189,7 @@ local function CreateSettingsDialog()
   disableDelveCheck:SetChecked(SARDB.disableDelve)
   disableDelveCheck:SetScript("OnClick", function(self)
     SARDB.disableDelve = self:GetChecked()
-    DirtyTricksRequestUpdateMacros(false)
+    ns.RequestUpdateMacros(false)
     UpdateTanksDisplay()
     UpdateQuickSelectButtons()
   end)
@@ -204,7 +204,6 @@ local function CreateSettingsDialog()
   -- Profile and Detected Tanks display
   local profileLabel = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
   profileLabel:SetPoint("TOPLEFT", 20, -202)
-  profileLabel:SetText("Profile: " .. UnitClass("player") .. " - " .. GetProfileType())
   profileLabel:SetTextColor(1, 0.96, 0.41)
   
   local tanksLabel = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
@@ -278,13 +277,19 @@ local function CreateSettingsDialog()
   local tankInput = CreateFrame("EditBox", "DirtyTricksTankInput", dialog, "InputBoxTemplate")
   tankInput:SetPoint("TOPLEFT", tankLabel, "BOTTOMLEFT", 0, -8)
   tankInput:SetSize(200, 20)
-  tankInput:SetText(SARDB.preferredTankName or "")
+  tankInput:SetText(DirtyTricksCharDB.preferredTankName or "")
   tankInput:SetAutoFocus(false)
   tankInput:SetTextColor(1, 1, 1, 1)
 
+  local shownPreferredTank = DirtyTricksCharDB.preferredTankName
+  local function ShowPreferredTank()
+    shownPreferredTank = DirtyTricksCharDB.preferredTankName
+    tankInput:SetText(shownPreferredTank or "")
+  end
+
   local function SetPreferredTank(name)
-    SARDB.preferredTankName = name
-    tankInput:SetText(name or "")
+    DirtyTricksCharDB.preferredTankName = name
+    ShowPreferredTank()
     if name == "focus" then
       NotifyPrint("[Dirty Tricks] Preferred tank set to: Focus")
     elseif name == "target" then
@@ -296,7 +301,7 @@ local function CreateSettingsDialog()
       NotifyPrint("[Dirty Tricks] Preferred tank cleared")
     end
     if SARDB.enabled then
-      DirtyTricksRequestUpdateMacros(true)
+      ns.RequestUpdateMacros(true)
     end
   end
 
@@ -339,18 +344,33 @@ local function CreateSettingsDialog()
     end
   end)
 
-  -- Update tanks when dialog opens
-  dialog:SetScript("OnShow", function()
+  local function Refresh()
     EnsureSavedVars()
+    profileLabel:SetText("Profile: " .. UnitClass("player") .. " - " .. GetProfileType())
     UpdateTanksLabel()
     UpdateTanksDisplay()
     UpdateQuickSelectButtons()
-    tankInput:SetText(SARDB.preferredTankName or "")
+    enableCheck:SetChecked(SARDB.enabled)
     minimapCheck:SetChecked(not SARDB.minimap.hide)
     announcementsCheck:SetChecked(SARDB.announcements)
     parityCheck:SetChecked(SARDB.preferRaidParityTank)
     disableDelveCheck:SetChecked(SARDB.disableDelve)
+  end
+
+  dialog:SetScript("OnShow", function()
+    Refresh()
+    ShowPreferredTank()
   end)
+
+  -- Called by Core.lua whenever the group or a setting changes
+  ns.RefreshSettings = function()
+    if not dialog:IsShown() then return end
+    Refresh()
+    -- Only replace the typed name when the forced tank itself changed.
+    if shownPreferredTank ~= DirtyTricksCharDB.preferredTankName and not tankInput:HasFocus() then
+      ShowPreferredTank()
+    end
+  end
   
   -- OK Button
   local okBtn = CreateFrame("Button", nil, dialog, "GameMenuButtonTemplate")
