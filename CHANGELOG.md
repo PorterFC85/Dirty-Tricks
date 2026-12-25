@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+### Changed
+- The settings window now shows Delve redirect targets: inspected tanks, your pet, or the Delve companion.
+- Shared tank detection, class colors, and profile names between the macro and the settings window.
+
+### Removed
+- Removed unused files, unused styling code, and checks that could never apply.
+
 ## 2.1.1 - 2026-10-13
 
 This release updates compatibility for patch 12.1.5 and modernizes the settings dialog.
