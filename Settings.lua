@@ -2,8 +2,8 @@
 ================================================================================
 Dirty Tricks - Settings Module
 ================================================================================
-Settings dialog popup for configuring addon preferences.
-Provides UI for enabling/disabling the addon and setting preferred tank names.
+Settings window: shows who the macro points at, lets the player choose a
+target, and holds the addon options.
 
 Copyright (c) 2026 Dirty Tricks
 Licensed under the MIT License. See LICENSE for full text.
@@ -20,282 +20,241 @@ end
 
 local EnsureSavedVars = ns.EnsureSavedVars
 local NotifyPrint = ns.NotifyPrint
-local GetProfileType = ns.GetProfileTypeString
-local GetDisplayTargets = ns.GetDisplayTargets
 
 local ADDON_VERSION = C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")
 
-local function ColorizeNameByClass(name, class)
-  local color = ns.GetClassColor(class)
-  return ns.ColorizeText(name, color.r, color.g, color.b)
+local WIDTH, HEIGHT = 460, 582
+local MARGIN = 20
+local CONTENT_WIDTH = WIDTH - 2 * MARGIN
+local BUTTON_GAP = 8
+local MAX_TANK_BUTTONS = 2
+
+local COLORS = {
+  accent = { 1, 0.96, 0.41 },
+  white = { 1, 1, 1 },
+  muted = { 0.79, 0.79, 0.82 },
+  forced = { 1, 0.69, 0.29 },
+  off = { 1, 0.5, 0.5 },
+  edge = { 0.30, 0.27, 0.12 },
+  inputEdge = { 0.48, 0.43, 0.21 },
+  button = { 0.16, 0.16, 0.20 },
+  buttonHover = { 0.24, 0.23, 0.14 },
+  buttonDown = { 0.32, 0.30, 0.12 },
+  buttonSelected = { 0.29, 0.27, 0.09 },
+  input = { 0.04, 0.04, 0.05 },
+  bar = { 0.11, 0.11, 0.14 },
+}
+
+local function SetColor(texture, color, alpha)
+  texture:SetColorTexture(color[1], color[2], color[3], alpha or 1)
+end
+
+-- Draws a filled box with a one pixel edge. Covers the frame; callers can
+-- re-anchor the edge, and the fill follows. Returns both textures.
+local function CreatePanel(frame, fillColor, edgeColor)
+  local edge = frame:CreateTexture(nil, "BACKGROUND", nil, -2)
+  edge:SetAllPoints()
+  SetColor(edge, edgeColor)
+  local fill = frame:CreateTexture(nil, "BACKGROUND", nil, -1)
+  fill:SetPoint("TOPLEFT", edge, "TOPLEFT", 1, -1)
+  fill:SetPoint("BOTTOMRIGHT", edge, "BOTTOMRIGHT", -1, 1)
+  SetColor(fill, fillColor)
+  return fill, edge
+end
+
+-- Uses the game's own font for the player's language at the given size.
+local function CreateText(parent, size, color)
+  local text = parent:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+  local font, _, flags = text:GetFont()
+  text:SetFont(font, size, flags)
+  text:SetTextColor(color[1], color[2], color[3])
+  text:SetJustifyH("LEFT")
+  text:SetWordWrap(false)
+  return text
+end
+
+local function AddTooltip(frame, title, body)
+  frame:HookScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_NONE")
+    GameTooltip:SetPoint("TOPLEFT", self, "TOPRIGHT", 28, 6)
+    GameTooltip:SetText(title, 1, 0.96, 0.41)
+    GameTooltip:AddLine(body, 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  frame:HookScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+local function CreateButton(parent, width, height, label)
+  local button = CreateFrame("Button", nil, parent)
+  button:SetSize(width, height)
+  local fill, edge = CreatePanel(button, COLORS.button, COLORS.edge)
+
+  button.text = CreateText(button, 13, COLORS.white)
+  button.text:SetPoint("LEFT", 6, 0)
+  button.text:SetPoint("RIGHT", -6, 0)
+  button.text:SetJustifyH("CENTER")
+  button.text:SetText(label or "")
+
+  local function RestingColor()
+    return button.selected and COLORS.buttonSelected or COLORS.button
+  end
+  button:SetScript("OnEnter", function() SetColor(fill, COLORS.buttonHover) end)
+  button:SetScript("OnLeave", function() SetColor(fill, RestingColor()) end)
+  button:SetScript("OnMouseDown", function() SetColor(fill, COLORS.buttonDown) end)
+  button:SetScript("OnMouseUp", function(self)
+    SetColor(fill, self:IsMouseOver() and COLORS.buttonHover or RestingColor())
+  end)
+
+  function button:SetSelected(selected)
+    self.selected = selected
+    SetColor(edge, selected and COLORS.accent or COLORS.edge)
+    if not self:IsMouseOver() then SetColor(fill, RestingColor()) end
+  end
+
+  return button
+end
+
+local function CreateHeading(dialog, y, label)
+  local text = CreateText(dialog, 14, COLORS.accent)
+  text:SetPoint("TOPLEFT", MARGIN, y)
+  text:SetText(label)
+  local line = dialog:CreateTexture(nil, "ARTWORK")
+  line:SetPoint("LEFT", text, "RIGHT", 12, 0)
+  line:SetSize(CONTENT_WIDTH - text:GetStringWidth() - 12, 1)
+  SetColor(line, COLORS.edge)
+end
+
+-- The whole row is the checkbox, so the label is clickable too.
+local function CreateOption(dialog, y, label, tooltip, onClick)
+  local row = CreateFrame("CheckButton", nil, dialog)
+  row:SetPoint("TOPLEFT", MARGIN - 8, y)
+  row:SetSize(CONTENT_WIDTH + 16, 30)
+
+  local hover = row:CreateTexture(nil, "HIGHLIGHT")
+  hover:SetAllPoints()
+  hover:SetColorTexture(1, 1, 1, 0.05)
+
+  local _, box = CreatePanel(row, COLORS.input, COLORS.inputEdge)
+  box:ClearAllPoints()
+  box:SetPoint("LEFT", 8, 0)
+  box:SetSize(20, 20)
+
+  row:SetCheckedTexture("Interface\\Buttons\\UI-CheckBox-Check")
+  local check = row:GetCheckedTexture()
+  check:ClearAllPoints()
+  check:SetPoint("CENTER", box, "CENTER")
+  check:SetSize(26, 26)
+
+  local text = CreateText(row, 14, COLORS.white)
+  text:SetPoint("LEFT", box, "RIGHT", 10, 0)
+  text:SetPoint("RIGHT", -8, 0)
+  text:SetText(label)
+
+  row:SetScript("OnClick", function(self) onClick(self:GetChecked()) end)
+  AddTooltip(row, label, tooltip)
+  return row
 end
 
 local function CreateSettingsDialog()
   EnsureSavedVars()
   local dialog = CreateFrame("Frame", "DirtyTricksSettingsDialog", UIParent)
-  dialog:SetSize(440, 450)
+  dialog:SetSize(WIDTH, HEIGHT)
   dialog:SetPoint("CENTER")
   dialog:SetFrameStrata("DIALOG")
   dialog:Hide()
+  CreatePanel(dialog, { 0.07, 0.07, 0.09 }, COLORS.edge)
 
   -- Allow Escape key to close this dialog like native panels.
   table.insert(UISpecialFrames, "DirtyTricksSettingsDialog")
 
-  -- Flat dark panel with a thin border
-  local border = dialog:CreateTexture(nil, "BACKGROUND", nil, -2)
-  border:SetPoint("TOPLEFT", dialog, "TOPLEFT", -1, 1)
-  border:SetPoint("BOTTOMRIGHT", dialog, "BOTTOMRIGHT", 1, -1)
-  border:SetColorTexture(0.30, 0.27, 0.12, 1)
-
-  local bg = dialog:CreateTexture(nil, "BACKGROUND", nil, -1)
-  bg:SetAllPoints()
-  bg:SetColorTexture(0.07, 0.07, 0.09, 0.96)
-  
   -- Make movable
   dialog:SetMovable(true)
   dialog:EnableMouse(true)
   dialog:RegisterForDrag("LeftButton")
-  dialog:SetScript("OnDragStart", function(self) 
-    if self:IsMovable() then self:StartMoving() end
-  end)
-  dialog:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-  
-  -- Title Bar
-  local titleBg = dialog:CreateTexture(nil, "BACKGROUND")
-  titleBg:SetPoint("TOPLEFT", dialog, "TOPLEFT", 0, 0)
-  titleBg:SetPoint("TOPRIGHT", dialog, "TOPRIGHT", 0, 0)
-  titleBg:SetHeight(36)
-  titleBg:SetColorTexture(0.11, 0.11, 0.14, 1)
+  dialog:SetScript("OnDragStart", dialog.StartMoving)
+  dialog:SetScript("OnDragStop", dialog.StopMovingOrSizing)
 
-  local titleAccent = dialog:CreateTexture(nil, "ARTWORK")
-  titleAccent:SetPoint("TOPLEFT", titleBg, "BOTTOMLEFT", 0, 0)
-  titleAccent:SetPoint("TOPRIGHT", titleBg, "BOTTOMRIGHT", 0, 0)
-  titleAccent:SetHeight(2)
-  titleAccent:SetColorTexture(1, 0.96, 0.41, 0.9)
+  local Refresh -- defined below
 
-  local titleText = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-  titleText:SetPoint("TOPLEFT", dialog, "TOPLEFT", 20, -10)
-  titleText:SetText("Dirty Tricks")
-  titleText:SetTextColor(1, 0.96, 0.41)
-
-  -- Version and Profile subtitle
-  local subtitleText = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-  subtitleText:SetPoint("BOTTOMRIGHT", dialog, "BOTTOMRIGHT", -20, 6)
-  subtitleText:SetText("v" .. (ADDON_VERSION or "?"))
-  subtitleText:SetTextColor(0.8, 0.8, 0.8)
-
-  -- Top-right close button (X)
-  local topCloseBtn = CreateFrame("Button", nil, dialog, "UIPanelCloseButton")
-  topCloseBtn:SetPoint("TOPRIGHT", dialog, "TOPRIGHT", -4, -4)
-  topCloseBtn:SetScript("OnClick", function()
-    dialog:Hide()
-  end)
-
-  -- Flat button look replacing the Blizzard red button art
-  local function StyleButton(btn)
-    if btn.Left then btn.Left:Hide() end
-    if btn.Middle then btn.Middle:Hide() end
-    if btn.Right then btn.Right:Hide() end
-    for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetHighlightTexture", "GetDisabledTexture" }) do
-      local tex = btn[getter] and btn[getter](btn)
-      if tex then tex:SetAlpha(0) end
-    end
-    local fill = btn:CreateTexture(nil, "BACKGROUND")
-    fill:SetAllPoints()
-    fill:SetColorTexture(0.16, 0.16, 0.2, 1)
-    local edge = btn:CreateTexture(nil, "BACKGROUND", nil, -1)
-    edge:SetPoint("TOPLEFT", -1, 1)
-    edge:SetPoint("BOTTOMRIGHT", 1, -1)
-    edge:SetColorTexture(0.30, 0.27, 0.12, 1)
-    btn:HookScript("OnEnter", function() fill:SetColorTexture(0.24, 0.23, 0.14, 1) end)
-    btn:HookScript("OnLeave", function() fill:SetColorTexture(0.16, 0.16, 0.2, 1) end)
-    btn:HookScript("OnMouseDown", function() fill:SetColorTexture(0.32, 0.30, 0.12, 1) end)
-    btn:HookScript("OnMouseUp", function() fill:SetColorTexture(0.24, 0.23, 0.14, 1) end)
-    local fs = btn:GetFontString()
-    if fs then fs:SetTextColor(1, 1, 1) end
+  -- Full-width strip between two heights, inside the window edge
+  local function CreateBand(top, height, color)
+    local band = dialog:CreateTexture(nil, "BORDER")
+    band:SetPoint("TOPLEFT", 1, -top)
+    band:SetPoint("TOPRIGHT", -1, -top)
+    band:SetHeight(height)
+    SetColor(band, color)
   end
 
-  local function CreateDivider(yOffset)
-    local line = dialog:CreateTexture(nil, "ARTWORK")
-    line:SetColorTexture(1, 0.96, 0.41, 0.12)
-    line:SetPoint("TOPLEFT", 20, yOffset)
-    line:SetPoint("TOPRIGHT", -20, yOffset)
-    line:SetHeight(1)
+  -- Title bar
+  CreateBand(1, 41, COLORS.bar)
+  CreateBand(42, 2, { 0.91, 0.87, 0.38 })
+  local title = CreateText(dialog, 18, COLORS.accent)
+  title:SetPoint("LEFT", dialog, "TOPLEFT", MARGIN, -21)
+  title:SetText("Dirty Tricks")
+
+  local closeButton = CreateButton(dialog, 28, 28)
+  closeButton:SetPoint("TOPRIGHT", -8, -7)
+  for _, corners in ipairs({ { "TOPLEFT", 8, -8, "BOTTOMRIGHT", -8, 8 }, { "TOPRIGHT", -8, -8, "BOTTOMLEFT", 8, 8 } }) do
+    local line = closeButton:CreateLine(nil, "ARTWORK")
+    line:SetThickness(2)
+    line:SetStartPoint(corners[1], closeButton, corners[2], corners[3])
+    line:SetEndPoint(corners[4], closeButton, corners[5], corners[6])
+    SetColor(line, COLORS.accent)
   end
-  
-  -- Enable/Disable Checkbox
-  local enableCheck = CreateFrame("CheckButton", nil, dialog, "UICheckButtonTemplate")
-  enableCheck:SetPoint("TOPLEFT", 20, -50)
-  enableCheck:SetChecked(SARDB.enabled)
-  enableCheck:SetScript("OnClick", function(self)
-    SARDB.enabled = self:GetChecked()
-    NotifyPrint("[Dirty Tricks] Addon " .. (SARDB.enabled and "Enabled" or "Disabled"))
-    if SARDB.enabled then
-      ns.RequestUpdateMacros(true)
-    end
-  end)
-  
-  local enableLabel = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-  enableLabel:SetPoint("LEFT", enableCheck, "RIGHT", 8, 0)
-  enableLabel:SetText("Enable Addon")
-  enableLabel:SetTextColor(1, 1, 1, 1)
+  closeButton:SetScript("OnClick", function() dialog:Hide() end)
 
-  -- Minimap Icon Checkbox
-  local minimapCheck = CreateFrame("CheckButton", nil, dialog, "UICheckButtonTemplate")
-  minimapCheck:SetPoint("TOPLEFT", 20, -75)
-  minimapCheck:SetChecked(not SARDB.minimap.hide)
-  minimapCheck:SetScript("OnClick", function(self)
-    DirtyTricks_SetMinimapIconVisible(self:GetChecked())
-  end)
+  -- Current target
+  CreateBand(44, 100, { 0.10, 0.10, 0.085 })
+  CreateBand(144, 1, COLORS.edge)
 
-  local minimapLabel = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-  minimapLabel:SetPoint("LEFT", minimapCheck, "RIGHT", 8, 0)
-  minimapLabel:SetText("Show Minimap Icon")
-  minimapLabel:SetTextColor(1, 1, 1, 1)
+  local iconFrame = CreateFrame("Frame", nil, dialog)
+  iconFrame:SetPoint("TOPLEFT", MARGIN, -68)
+  iconFrame:SetSize(52, 52)
+  CreatePanel(iconFrame, COLORS.input, COLORS.inputEdge)
+  local spellIcon = iconFrame:CreateTexture(nil, "ARTWORK")
+  spellIcon:SetPoint("TOPLEFT", 1, -1)
+  spellIcon:SetPoint("BOTTOMRIGHT", -1, 1)
+  spellIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
-  -- Announcements Checkbox
-  local announcementsCheck = CreateFrame("CheckButton", nil, dialog, "UICheckButtonTemplate")
-  announcementsCheck:SetPoint("TOPLEFT", 20, -100)
-  announcementsCheck:SetChecked(SARDB.announcements)
-  announcementsCheck:SetScript("OnClick", function(self)
-    SARDB.announcements = self:GetChecked()
-  end)
+  local tag = CreateFrame("Frame", nil, dialog)
+  tag:SetPoint("TOPRIGHT", -MARGIN, -60)
+  tag:SetHeight(22)
+  local _, tagEdge = CreatePanel(tag, { 0.10, 0.10, 0.085 }, COLORS.accent)
+  local tagText = CreateText(tag, 12, COLORS.accent)
+  tagText:SetPoint("CENTER")
 
-  local announcementsLabel = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-  announcementsLabel:SetPoint("LEFT", announcementsCheck, "RIGHT", 8, 0)
-  announcementsLabel:SetText("Enable Chat Announcements")
-  announcementsLabel:SetTextColor(1, 1, 1, 1)
+  local spellText = CreateText(dialog, 13, COLORS.muted)
+  spellText:SetPoint("TOPLEFT", iconFrame, "TOPRIGHT", 14, 6)
+  spellText:SetWidth(260)
+  local targetText = CreateText(dialog, 23, COLORS.white)
+  targetText:SetPoint("TOPLEFT", iconFrame, "TOPRIGHT", 14, -12)
+  targetText:SetWidth(CONTENT_WIDTH - 66)
+  local detailText = CreateText(dialog, 13, COLORS.muted)
+  detailText:SetPoint("TOPLEFT", iconFrame, "TOPRIGHT", 14, -42)
+  detailText:SetWidth(CONTENT_WIDTH - 66)
 
-  local UpdateTanksDisplay
-  local UpdateQuickSelectButtons
+  -- Choose your target
+  CreateHeading(dialog, -161, "Choose your target")
 
-  local parityCheck = CreateFrame("CheckButton", nil, dialog, "UICheckButtonTemplate")
-  parityCheck:SetPoint("TOPLEFT", 20, -125)
-  parityCheck:SetChecked(SARDB.preferRaidParityTank)
-  parityCheck:SetScript("OnClick", function(self)
-    SARDB.preferRaidParityTank = self:GetChecked()
-    ns.RequestUpdateMacros(false)
-    UpdateTanksDisplay()
-    UpdateQuickSelectButtons()
-  end)
+  local tankInput = CreateFrame("EditBox", "DirtyTricksTankInput", dialog)
 
-  local parityLabel = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-  parityLabel:SetPoint("LEFT", parityCheck, "RIGHT", 8, 0)
-  parityLabel:SetText("Raid: Prefer same odd/even group tank")
-  parityLabel:SetTextColor(1, 1, 1, 1)
-
-  local disableDelveCheck = CreateFrame("CheckButton", nil, dialog, "UICheckButtonTemplate")
-  disableDelveCheck:SetPoint("TOPLEFT", 20, -150)
-  disableDelveCheck:SetChecked(SARDB.disableDelve)
-  disableDelveCheck:SetScript("OnClick", function(self)
-    SARDB.disableDelve = self:GetChecked()
-    ns.RequestUpdateMacros(false)
-    UpdateTanksDisplay()
-    UpdateQuickSelectButtons()
-  end)
-
-  local disableDelveLabel = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-  disableDelveLabel:SetPoint("LEFT", disableDelveCheck, "RIGHT", 8, 0)
-  disableDelveLabel:SetText("Disable Delve Functionality")
-  disableDelveLabel:SetTextColor(1, 1, 1, 1)
-
-  CreateDivider(-184)
-  
-  -- Profile and Detected Tanks display
-  local profileLabel = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-  profileLabel:SetPoint("TOPLEFT", 20, -202)
-  profileLabel:SetTextColor(1, 0.96, 0.41)
-  
-  local tanksLabel = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-  tanksLabel:SetPoint("TOPLEFT", 20, -222)
-  tanksLabel:SetText("Detected Tanks:")
-  tanksLabel:SetTextColor(0.9, 0.9, 0.9)
-    -- Update label based on profile type
-  local function UpdateTanksLabel()
-    local targets = GetDisplayTargets()
-    local showsFallback = targets[1] and targets[1].displayOnly
-    if showsFallback or GetProfileType() == "Solo with pet" then
-      tanksLabel:SetText("Redirect Target:")
-    else
-      tanksLabel:SetText("Detected Tanks:")
-    end
-  end
-  
-  -- Detected Tanks display (with class colors)
-  local tanksDisplay = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-  tanksDisplay:SetPoint("TOPLEFT", 150, -222)
-  tanksDisplay:SetMaxLines(2)
-  
-  -- Update tanks display function
-  UpdateTanksDisplay = function()
-    local tanks = GetDisplayTargets()
-    if #tanks == 0 then
-      tanksDisplay:SetText("None detected")
-      tanksDisplay:SetTextColor(0.7, 0.7, 0.7)
-    else
-      local tankText = ""
-      for i, tank in ipairs(tanks) do
-        tankText = tankText .. (i > 1 and ", " or "") .. ColorizeNameByClass(tank.name, tank.class)
-      end
-      tanksDisplay:SetText(tankText)
-      -- Text includes inline class color codes per tank.
-      tanksDisplay:SetTextColor(1, 1, 1)
-    end
-  end
-  
-  -- Quick Select Label
-  CreateDivider(-248)
-
-  local quickLabel = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-  quickLabel:SetPoint("TOPLEFT", 20, -262)
-  quickLabel:SetText("Quick Select:")
-  quickLabel:SetTextColor(0.9, 0.9, 0.9)
-
-  -- Quick Select Buttons
-  local quickBtn1 = CreateFrame("Button", nil, dialog, "GameMenuButtonTemplate")
-  quickBtn1:SetPoint("TOPLEFT", 20, -284)
-  quickBtn1:SetSize(120, 22)
-  quickBtn1:Hide()
-
-  local quickBtn2 = CreateFrame("Button", nil, dialog, "GameMenuButtonTemplate")
-  quickBtn2:SetPoint("LEFT", quickBtn1, "RIGHT", 10, 0)
-  quickBtn2:SetSize(120, 22)
-  quickBtn2:Hide()
-
-  local targetBtn = CreateFrame("Button", nil, dialog, "GameMenuButtonTemplate")
-  targetBtn:SetPoint("LEFT", quickBtn2, "RIGHT", 10, 0)
-  targetBtn:SetSize(80, 22)
-  targetBtn:SetText("Target")
-
-  -- Preferred Tank Label
-  local tankLabel = dialog:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-  tankLabel:SetPoint("TOPLEFT", quickBtn1, "BOTTOMLEFT", 0, -14)
-  tankLabel:SetText("Force Specific Tank (optional):")
-  tankLabel:SetTextColor(1, 1, 1, 1)
-
-  -- Tank Name Input Box
-  local tankInput = CreateFrame("EditBox", "DirtyTricksTankInput", dialog, "InputBoxTemplate")
-  tankInput:SetPoint("TOPLEFT", tankLabel, "BOTTOMLEFT", 0, -8)
-  tankInput:SetSize(200, 20)
-  tankInput:SetText(DirtyTricksCharDB.preferredTankName or "")
-  tankInput:SetAutoFocus(false)
-  tankInput:SetTextColor(1, 1, 1, 1)
-
-  local shownPreferredTank = DirtyTricksCharDB.preferredTankName
+  -- What the name box shows for the saved choice. "target" has its own button.
+  local shownPreferredTank, shownText
   local function ShowPreferredTank()
     shownPreferredTank = DirtyTricksCharDB.preferredTankName
-    tankInput:SetText(shownPreferredTank or "")
+    shownText = shownPreferredTank ~= "target" and shownPreferredTank or ""
+    tankInput:SetText(shownText)
   end
 
+  -- nil goes back to auto-detection
   local function SetPreferredTank(name)
     DirtyTricksCharDB.preferredTankName = name
     ShowPreferredTank()
     if name == "focus" then
       NotifyPrint("[Dirty Tricks] Preferred tank set to: Focus")
     elseif name == "target" then
-      local targetName = UnitName("target") or "Target"
-      NotifyPrint("[Dirty Tricks] Preferred tank set to: " .. targetName)
-    elseif name and name ~= "" then
+      NotifyPrint("[Dirty Tricks] Preferred tank set to: Your target")
+    elseif name then
       NotifyPrint("[Dirty Tricks] Preferred tank set to: " .. name)
     else
       NotifyPrint("[Dirty Tricks] Preferred tank cleared")
@@ -303,58 +262,192 @@ local function CreateSettingsDialog()
     if SARDB.enabled then
       ns.RequestUpdateMacros(true)
     end
+    Refresh()
   end
 
-  UpdateQuickSelectButtons = function()
-    local tanks = GetDisplayTargets()
-    if tanks[1] and not tanks[1].displayOnly then
-      quickBtn1:SetText(tanks[1].name)
-      quickBtn1.tankName = tanks[1].name
-      quickBtn1:Show()
+  local function ApplyTypedName()
+    local name = strtrim(tankInput:GetText())
+    local lowered = name:lower()
+    if lowered == "focus" or lowered == "target" then name = lowered end
+    SetPreferredTank(name ~= "" and name or nil)
+  end
+
+  local autoButton = CreateButton(dialog, 100, 32, "Auto")
+  autoButton:SetScript("OnClick", function() SetPreferredTank(nil) end)
+  AddTooltip(autoButton, "Auto", "Uses the tank found in your group.")
+
+  local tankButtons = {}
+  for i = 1, MAX_TANK_BUTTONS do
+    local button = CreateButton(dialog, 100, 32)
+    button:SetScript("OnClick", function(self) SetPreferredTank(self.tankName) end)
+    tankButtons[i] = button
+  end
+
+  local targetButton = CreateButton(dialog, 100, 32, "My target")
+  targetButton:SetScript("OnClick", function() SetPreferredTank("target") end)
+  AddTooltip(targetButton, "My target", "Follows whoever you have targeted when you press the macro.")
+
+  local nameLabel = CreateText(dialog, 13, COLORS.muted)
+  nameLabel:SetPoint("LEFT", dialog, "TOPLEFT", MARGIN, -239)
+  nameLabel:SetText("Or type a name")
+
+  local setButton = CreateButton(dialog, 64, 30, "Set")
+  setButton:SetPoint("TOPRIGHT", -MARGIN, -224)
+  setButton:SetScript("OnClick", function()
+    ApplyTypedName()
+    tankInput:ClearFocus()
+  end)
+
+  tankInput:SetPoint("LEFT", nameLabel, "RIGHT", 8, 0)
+  tankInput:SetPoint("RIGHT", setButton, "LEFT", -8, 0)
+  tankInput:SetHeight(30)
+  tankInput:SetFontObject("GameFontHighlight")
+  tankInput:SetTextInsets(8, 8, 0, 0)
+  tankInput:SetAutoFocus(false)
+  CreatePanel(tankInput, COLORS.input, COLORS.inputEdge)
+  tankInput:SetScript("OnEscapePressed", tankInput.ClearFocus)
+  tankInput:SetScript("OnEnterPressed", function(self)
+    ApplyTypedName()
+    self:ClearFocus()
+  end)
+  AddTooltip(tankInput, "Type a name", "Always uses this player. Type focus to use your focus target.")
+
+  -- Options
+  CreateHeading(dialog, -272, "Tank detection")
+  local parityCheck = CreateOption(dialog, -294, "Prefer the tank on my side of the raid",
+    "If you are in an odd raid group, tanks in odd groups come first. The same goes for even groups.",
+    function(checked)
+      SARDB.preferRaidParityTank = checked
+      ns.RequestUpdateMacros(false)
+      Refresh()
+    end)
+  local delveCheck = CreateOption(dialog, -328, "Delve support",
+    "With no tank in a Delve, uses your companion, such as Brann or Valeera. A living hunter pet comes first.",
+    function(checked)
+      SARDB.disableDelve = not checked
+      ns.RequestUpdateMacros(false)
+      Refresh()
+    end)
+
+  CreateHeading(dialog, -376, "General")
+  local enableCheck = CreateOption(dialog, -398, "Enable Dirty Tricks",
+    "Keeps your macro up to date. When this is off, the macro stays as it is.",
+    function(checked)
+      SARDB.enabled = checked
+      NotifyPrint("[Dirty Tricks] Addon " .. (checked and "Enabled" or "Disabled"))
+      if checked then
+        ns.RequestUpdateMacros(true)
+      end
+      Refresh()
+    end)
+  local minimapCheck = CreateOption(dialog, -432, "Show minimap icon",
+    "Click the icon to open or close this window.",
+    function(checked) DirtyTricks_SetMinimapIconVisible(checked) end)
+  local announcementsCheck = CreateOption(dialog, -466, "Show chat messages",
+    "Tells you in chat when your target or macro changes.",
+    function(checked) SARDB.announcements = checked end)
+
+  -- Footer
+  CreateBand(HEIGHT - 50, 1, COLORS.edge)
+  CreateBand(HEIGHT - 49, 48, COLORS.bar)
+  local profileText = CreateText(dialog, 12, COLORS.muted)
+  profileText:SetPoint("LEFT", dialog, "BOTTOMLEFT", MARGIN, 25)
+
+  local doneButton = CreateButton(dialog, 90, 28, "Done")
+  doneButton:SetPoint("BOTTOMRIGHT", -MARGIN, 11)
+  doneButton:SetScript("OnClick", function()
+    -- A name typed but not set yet still counts.
+    if strtrim(tankInput:GetText()) ~= shownText then ApplyTypedName() end
+    dialog:Hide()
+  end)
+
+  local versionText = CreateText(dialog, 12, COLORS.muted)
+  versionText:SetPoint("RIGHT", doneButton, "LEFT", -14, 0)
+  versionText:SetText("v" .. (ADDON_VERSION or "?"))
+
+  local function RefreshCurrentTarget(info)
+    local forcedName = DirtyTricksCharDB.preferredTankName
+    local name, detail, tagLabel, tagColor = info.name, nil, "Auto", COLORS.accent
+    local color = ns.GetClassColor(info.class)
+
+    if info.source == "pet" or info.source == "companion" then
+      if forcedName then
+        detail = "Your own choice applies when a tank is in your group"
+      else
+        detail = (info.source == "pet" and "Your pet" or "Delve companion") .. ", as no tank is in your group"
+      end
+    elseif info.source == "forced" then
+      if name == "target" or name == "focus" then
+        name = "Your " .. name
+        color = ns.GetClassColor(nil)
+      end
+      detail = "You chose this. Click Auto to go back."
+      tagLabel, tagColor = "Forced", COLORS.forced
+    elseif info.source == "tank" then
+      local backup = info.tanks[2]
+      detail = backup and ("Backup if they die: " .. backup.name) or "Tank found in your group"
     else
-      quickBtn1:Hide()
+      name = "No tank found"
+      color = { r = 0.79, g = 0.79, b = 0.82 }
+      detail = "Updates when a tank joins your group"
     end
 
-    if tanks[2] then
-      quickBtn2:SetText(tanks[2].name)
-      quickBtn2.tankName = tanks[2].name
-      quickBtn2:Show()
-    else
-      quickBtn2:Hide()
+    if not SARDB.enabled then
+      detail = "Your macro will not update while this is off"
+      tagLabel, tagColor = "Off", COLORS.off
+    end
+
+    spellIcon:SetTexture(info.icon)
+    spellText:SetText(info.spellName .. " goes to")
+    targetText:SetText(name)
+    targetText:SetTextColor(color.r, color.g, color.b)
+    detailText:SetText(detail)
+    tagText:SetText(tagLabel)
+    tagText:SetTextColor(tagColor[1], tagColor[2], tagColor[3])
+    SetColor(tagEdge, tagColor)
+    tag:SetWidth(tagText:GetStringWidth() + 16)
+  end
+
+  local function RefreshChoices(tanks)
+    local forcedName = DirtyTricksCharDB.preferredTankName
+    autoButton:SetSelected(not forcedName)
+    targetButton:SetSelected(forcedName == "target")
+
+    local visible = { autoButton }
+    for i, button in ipairs(tankButtons) do
+      local tank = tanks[i]
+      button:SetShown(tank ~= nil)
+      if tank then
+        local color = ns.GetClassColor(tank.class)
+        button.tankName = tank.name
+        button.text:SetText(tank.name)
+        button.text:SetTextColor(color.r, color.g, color.b)
+        button:SetSelected(forcedName == tank.name)
+        table.insert(visible, button)
+      end
+    end
+    table.insert(visible, targetButton)
+
+    -- Share the row evenly between the visible buttons.
+    local width = (CONTENT_WIDTH - BUTTON_GAP * (#visible - 1)) / #visible
+    for i, button in ipairs(visible) do
+      button:ClearAllPoints()
+      button:SetPoint("TOPLEFT", MARGIN + (i - 1) * (width + BUTTON_GAP), -184)
+      button:SetWidth(width)
     end
   end
 
-  quickBtn1:SetScript("OnClick", function(self)
-    if self.tankName then
-      SetPreferredTank(self.tankName)
-    end
-  end)
-
-  quickBtn2:SetScript("OnClick", function(self)
-    if self.tankName then
-      SetPreferredTank(self.tankName)
-    end
-  end)
-
-  targetBtn:SetScript("OnClick", function()
-    if UnitExists("target") and UnitIsFriend("player", "target") and not UnitIsDead("target") then
-      SetPreferredTank("target")
-    else
-      NotifyPrint("[Dirty Tricks] Target is not a valid friendly unit.")
-    end
-  end)
-
-  local function Refresh()
+  Refresh = function()
     EnsureSavedVars()
-    profileLabel:SetText("Profile: " .. UnitClass("player") .. " - " .. GetProfileType())
-    UpdateTanksLabel()
-    UpdateTanksDisplay()
-    UpdateQuickSelectButtons()
+    local info = ns.GetRedirectInfo()
+    RefreshCurrentTarget(info)
+    RefreshChoices(info.tanks)
+    profileText:SetText(UnitClass("player") .. " - " .. ns.GetProfileTypeString())
+    parityCheck:SetChecked(SARDB.preferRaidParityTank)
+    delveCheck:SetChecked(not SARDB.disableDelve)
     enableCheck:SetChecked(SARDB.enabled)
     minimapCheck:SetChecked(not SARDB.minimap.hide)
     announcementsCheck:SetChecked(SARDB.announcements)
-    parityCheck:SetChecked(SARDB.preferRaidParityTank)
-    disableDelveCheck:SetChecked(SARDB.disableDelve)
   end
 
   dialog:SetScript("OnShow", function()
@@ -370,35 +463,6 @@ local function CreateSettingsDialog()
     if shownPreferredTank ~= DirtyTricksCharDB.preferredTankName and not tankInput:HasFocus() then
       ShowPreferredTank()
     end
-  end
-  
-  -- OK Button
-  local okBtn = CreateFrame("Button", nil, dialog, "GameMenuButtonTemplate")
-  okBtn:SetPoint("TOPLEFT", tankInput, "BOTTOMLEFT", 0, -14)
-  okBtn:SetSize(100, 24)
-  okBtn:SetText("OK")
-  okBtn:SetScript("OnClick", function()
-    local name = strtrim(tankInput:GetText())
-    if name ~= "" then
-      SetPreferredTank(name)
-    else
-      SetPreferredTank(nil)
-    end
-    dialog:Hide()
-  end)
-  
-  -- Clear Button
-  local clearBtn = CreateFrame("Button", nil, dialog, "GameMenuButtonTemplate")
-  clearBtn:SetPoint("LEFT", okBtn, "RIGHT", 12, 0)
-  clearBtn:SetSize(100, 24)
-  clearBtn:SetText("Clear")
-  clearBtn:SetScript("OnClick", function()
-    tankInput:SetText("")
-    SetPreferredTank(nil)
-  end)
-  
-  for _, btn in ipairs({ quickBtn1, quickBtn2, targetBtn, okBtn, clearBtn }) do
-    StyleButton(btn)
   end
 
   return dialog

@@ -4,9 +4,17 @@ All notable changes to this project are documented in this file.
 
 ## 2.2.0 - Unreleased
 
-This release updates compatibility for patch 12.2.0, saves your forced tank per character, and keeps the settings window up to date while it is open.
+This release updates compatibility for patch 12.2.0, saves your forced tank per character, and brings a redesigned settings window that stays up to date while it is open.
+
+### Added
+- The settings window now shows who your macro points at in large text, with a tag for Auto, Forced, or Off.
+- Every option in the settings window now has a tooltip.
 
 ### Changed
+- Redesigned the settings window: options are grouped under headings, and Auto, the detected tanks, and My target sit in one row.
+- Renamed Disable Delve Functionality to Delve support, which is on by default. Your saved choice is kept.
+- Auto replaces Clear, Done replaces OK, and Set or Enter applies a typed name without closing the window.
+- My target no longer needs a friendly unit targeted when you click it.
 - Updated addon interface metadata for patches 12.2.0 and 12.1.7.
 - The settings window now shows Delve redirect targets: inspected tanks, your pet, or the Delve companion.
 - The settings window now updates while it is open, including the tank list, profile line, and Enable Addon checkbox.
