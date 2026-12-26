@@ -60,6 +60,7 @@ EnsureSavedVars()
 local wasInGroup = IsInGroup()
 local wasInRaid = IsInRaid()
 local lastAutoAnnouncedContext = nil
+local announcementPending = false -- context changed, but no target to announce yet
 local addonLoadTime = GetTime()
 local STARTUP_GRACE_PERIOD = 1 -- suppress announcements for 1 second after load
 local DEFAULT_UPDATE_DELAY = 0.35
@@ -67,11 +68,11 @@ local RAID_SETTLE_DELAY = 1.2
 local READY_CHECK_UPDATE_DELAY = 0.2
 local raidSettleUntil = 0
 
+local IsInDelve -- defined below
+
 local function GetGroupAnnouncementContext()
-  if IsInDelve and IsInDelve() then
-    if IsInGroup() then return "delve-party" end
-    return "delve-solo"
-  end
+  -- One context for the whole Delve, as the companion joining would otherwise announce twice.
+  if IsInDelve() then return "delve" end
   if IsInRaid() then return "raid" end
   if IsInGroup() then return "party" end
   return "solo"
@@ -165,7 +166,6 @@ local delveInspectRequestSerial = 0
 local delveInspectLastTargetName = nil
 local delveInspectLastResult = "idle"
 
-local IsInDelve
 local QueueDelveInspectScan
 local RequestUpdateMacros
 
@@ -704,17 +704,18 @@ local function UpdateMacros(shouldPrintMessage)
     currentSelectedTank = delveCompanion.name
   end
   
-  -- Only print messages if explicitly requested or if the selection changed (but not during startup grace period)
-  -- Auto announcements happen once per context transition: solo <-> party <-> raid.
+  -- Auto announcements happen once per context transition: solo <-> party <-> delve <-> raid.
+  -- If no target is known yet (e.g. the Delve companion is still joining), announce once there is one.
   local isStartupPeriod = (GetTime() - addonLoadTime) < STARTUP_GRACE_PERIOD
   local currentAnnouncementContext = GetGroupAnnouncementContext()
-  local contextChanged = (currentAnnouncementContext ~= lastAutoAnnouncedContext)
-  local shouldAutoAnnounce = contextChanged and not isStartupPeriod
-  local shouldPrintOutput = SARDB.announcements and (shouldPrintMessage or shouldAutoAnnounce)
-
-  if shouldAutoAnnounce then
-    -- Mark this context as announced immediately so we only auto-announce once per transition.
+  if currentAnnouncementContext ~= lastAutoAnnouncedContext and not isStartupPeriod then
     lastAutoAnnouncedContext = currentAnnouncementContext
+    announcementPending = true
+  end
+
+  local shouldPrintOutput = SARDB.announcements and (shouldPrintMessage or announcementPending)
+  if currentSelectedTank or not SARDB.announcements then
+    announcementPending = false
   end
   
   if shouldPrintOutput and currentSelectedTank then

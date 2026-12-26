@@ -15,6 +15,10 @@ This release updates compatibility for patch 12.2.0, saves your forced tank per 
 - Group changes that happen close together now share one macro refresh, and other players' pets no longer trigger one.
 - Shared tank detection, class colors, and profile names between the macro and the settings window.
 
+### Fixed
+- Fixed Delve chat announcements, which never appeared. Your target is now announced once each time you enter a Delve.
+- Announcements now wait for a target, so a tank or companion who joins a moment later is still announced.
+
 ### Removed
 - Removed unused files, unused styling code, and checks that could never apply.
 
