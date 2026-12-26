@@ -29,7 +29,7 @@ Commands work in upper or lower case. A mistyped command shows the help.
 
 ## Version
 
-Current release: 2.1.1
+Current release: 2.2.0
 
 ## License
 

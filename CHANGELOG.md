@@ -2,9 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## 2.2.0 - Unreleased
+
+This release updates compatibility for patch 12.2.0, saves your forced tank per character, and keeps the settings window up to date while it is open.
 
 ### Changed
+- Updated addon interface metadata for patches 12.2.0 and 12.1.7.
 - The settings window now shows Delve redirect targets: inspected tanks, your pet, or the Delve companion.
 - The settings window now updates while it is open, including the tank list, profile line, and Enable Addon checkbox.
 - The forced tank is now saved per character. An existing forced tank moves to the first Rogue or Hunter that logs in.
