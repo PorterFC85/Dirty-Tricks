@@ -1,11 +1,12 @@
-## Interface: 120105, 120100
-## X-Compatible-Interface: 110207,120000,120001,120005,120007,120100,120105
+## Interface: 120200, 120107
+## X-Compatible-Interface: 110207,120000,120001,120005,120007,120100,120105,120107,120200
 ## Title: Dirty Tricks
 ## Notes: Automatically creates macros for Tricks of the Trade and Misdirection that target your tank
 ## Notes-Short: Auto Tricks/Misdirection to tank
 ## Author: PorterFC85
-## Version: 2.1.1
+## Version: 2.2.0
 ## SavedVariables: SARDB
+## SavedVariablesPerCharacter: DirtyTricksCharDB
 ## X-License: MIT
 ## X-Category: Rogue, Hunter
 ## X-Website: https://github.com/PorterFC85/dirty-tricks
@@ -16,8 +17,6 @@ Libs\LibStub\LibStub.lua
 Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
 Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
 Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
-Profiles.lua
-SecureButtons.lua
 Core.lua
 Settings.lua
 Minimap.lua

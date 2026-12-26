@@ -10,8 +10,7 @@ Description:
     abilities always go to the right tank with zero manual intervention.
 
 Author: PorterFC85
-Version: 2.1.1
-Date: March 31, 2026
+Version: 2.2.0
 
 ================================================================================
 Copyright (c) 2026 Dirty Tricks
@@ -19,7 +18,7 @@ Licensed under the MIT License. See LICENSE for full text.
 ================================================================================
 --]]
 
-local ADDON_NAME = ...
+local _, ns = ...
 local Addon = CreateFrame("Frame")
 
 -- Simple class-check: only load behavior for Rogue or Hunter
@@ -30,16 +29,33 @@ if playerClass ~= "ROGUE" and playerClass ~= "HUNTER" then
 end
 
 -- Ensure saved vars
-if not SARDB then SARDB = { enabled = true, preferredTankName = nil } end
-if type(SARDB.announcements) ~= "boolean" then
-  SARDB.announcements = true
+local function EnsureSavedVars()
+  if type(SARDB) ~= "table" then
+    SARDB = { enabled = true }
+  end
+  if type(DirtyTricksCharDB) ~= "table" then
+    DirtyTricksCharDB = {}
+  end
+  -- The forced tank used to be account-wide; move it to the first character that logs in.
+  if SARDB.preferredTankName then
+    DirtyTricksCharDB.preferredTankName = DirtyTricksCharDB.preferredTankName or SARDB.preferredTankName
+    SARDB.preferredTankName = nil
+  end
+  if type(SARDB.minimap) ~= "table" then
+    SARDB.minimap = { hide = false }
+  end
+  if type(SARDB.announcements) ~= "boolean" then
+    SARDB.announcements = true
+  end
+  if type(SARDB.preferRaidParityTank) ~= "boolean" then
+    SARDB.preferRaidParityTank = false
+  end
+  if type(SARDB.disableDelve) ~= "boolean" then
+    SARDB.disableDelve = false
+  end
 end
-if type(SARDB.preferRaidParityTank) ~= "boolean" then
-  SARDB.preferRaidParityTank = false
-end
-if type(SARDB.disableDelve) ~= "boolean" then
-  SARDB.disableDelve = false
-end
+
+EnsureSavedVars()
 
 local wasInGroup = IsInGroup()
 local wasInRaid = IsInRaid()
@@ -91,17 +107,16 @@ local function ColorizeText(text, r, g, b)
   return string.format("|cff%02x%02x%02x%s|r", r * 255, g * 255, b * 255, text)
 end
 
--- Get class color for a unit
-local function GetClassColorForUnit(unitId)
-  if not UnitExists(unitId) then return { r = 1, g = 1, b = 1 } end
-  local _, class = UnitClass(unitId)
-  return CLASS_COLORS[class] or { r = 1, g = 1, b = 1 }
+-- Get color for a class token (white when unknown)
+local function GetClassColor(class)
+  return class and CLASS_COLORS[class] or { r = 1, g = 1, b = 1 }
 end
 
 -- Colors for addon messages
 local ADDON_COLOR = { r = 0.3, g = 0.8, b = 0.3 } -- Green
 local PROFILE_COLOR = { r = 0.8, g = 0.8, b = 0.3 } -- Yellow
 local STATUS_COLOR = { r = 0.7, g = 0.7, b = 1 } -- Light blue
+local CHAT_PREFIX = ColorizeText("[Dirty Tricks]", ADDON_COLOR.r, ADDON_COLOR.g, ADDON_COLOR.b)
 
 -- Chat notification helper: respects the announcements toggle.
 -- Debug output and slash command responses should use print() directly.
@@ -113,8 +128,8 @@ end
 
 -- Macro configuration
 local MACRO_SPELLS = {
-  { id = 57934, fallbackName = "Tricks of the Trade" },
-  { id = 34477, fallbackName = "Misdirection" }
+  ROGUE = { id = 57934, fallbackName = "Tricks of the Trade" },
+  HUNTER = { id = 34477, fallbackName = "Misdirection" }
 }
 local MACRO_PREFIX = "Dirty "
 local MACRO_TEMPLATE = "#showtooltip %s\n/cast "
@@ -154,22 +169,11 @@ local IsInDelve
 local QueueDelveInspectScan
 local RequestUpdateMacros
 
-local function TrimString(value)
-  if value == nil then return "" end
-  if strtrim then return strtrim(value) end
-  return (value:gsub("^%s+", ""):gsub("%s+$", ""))
-end
-
 local function GetSpellInfoSafe(spellId, fallbackName)
-  if C_Spell and C_Spell.GetSpellInfo then
-    local info = C_Spell.GetSpellInfo(spellId)
-    if info and info.name then
-      return info.name, info.iconID
-    end
+  local info = C_Spell.GetSpellInfo(spellId)
+  if info and info.name then
+    return info.name, info.iconID
   end
-
-  local name, _, icon = GetSpellInfo(spellId)
-  if name then return name, icon end
 
   return fallbackName, nil
 end
@@ -180,7 +184,7 @@ local function IsRaidUnitTank(unitId, raidIndex)
   end
 
   -- Fallback for raids where role assignments are incomplete.
-  if GetRaidRosterInfo and raidIndex then
+  if raidIndex then
     local assignedRole = select(10, GetRaidRosterInfo(raidIndex))
     if assignedRole == "MAINTANK" then
       return true
@@ -191,12 +195,9 @@ local function IsRaidUnitTank(unitId, raidIndex)
 end
 
 local function GetRaidSubgroupForUnit(unitId, raidIndex)
-  if not IsInRaid() or not GetRaidRosterInfo then return nil end
+  if not IsInRaid() then return nil end
 
-  local index = raidIndex
-  if not index and UnitInRaid then
-    index = UnitInRaid(unitId)
-  end
+  local index = raidIndex or UnitInRaid(unitId)
   if not index then return nil end
 
   local subgroup = select(3, GetRaidRosterInfo(index))
@@ -222,21 +223,9 @@ local function IsTankSpecId(specId)
   return specId and TANK_SPEC_IDS[specId] or false
 end
 
-local function GetPlayerSpecId()
-  if not GetSpecialization or not GetSpecializationInfo then return nil end
-  local specIndex = GetSpecialization()
-  if not specIndex then return nil end
-  local specId = GetSpecializationInfo(specIndex)
-  if specId and specId > 0 then
-    return specId
-  end
-  return nil
-end
-
--- Returns true if at least one confirmed tank exists (player or a cached Delve inspect).
+-- Returns true if at least one tank is confirmed by a cached Delve inspect.
 -- Used to short-circuit Delve inspect scanning once a tank is known.
 local function HasConfirmedDelveTank()
-  if IsTankSpecId(GetPlayerSpecId()) then return true end
   for _, cachedSpecId in pairs(delveInspectSpecByGUID) do
     if IsTankSpecId(cachedSpecId) then return true end
   end
@@ -331,7 +320,7 @@ local function PruneDelveInspectState()
     end
   end
 
-  if hadPendingRemoval and ClearInspectPlayer then
+  if hadPendingRemoval then
     ClearInspectPlayer()
   end
 end
@@ -354,7 +343,7 @@ local function ResetDelveInspectState()
   delveInspectLastResult = "idle"
 
   -- Only clear inspect if this addon previously requested one.
-  if hadPending and ClearInspectPlayer then
+  if hadPending then
     ClearInspectPlayer()
   end
 end
@@ -387,9 +376,7 @@ local function HandleDelveInspectTimeout(guid, requestSerial)
   ClearDelveInspectPending(guid)
   delveInspectLastTargetName = pending.unitName or delveInspectLastTargetName
 
-  if ClearInspectPlayer then
-    ClearInspectPlayer()
-  end
+  ClearInspectPlayer()
 
   if SyncDelveInspectSession() and ShouldScanDelveInspects() and (delveInspectAttemptCountByGUID[guid] or 0) <= DELVE_INSPECT_MAX_RETRIES then
     delveInspectLastResult = "timeout-retry"
@@ -403,7 +390,6 @@ local function HandleDelveInspectTimeout(guid, requestSerial)
 end
 
 QueueDelveInspectScan = function()
-  if not NotifyInspect or not CanInspect then return end
   if not SyncDelveInspectSession() or not ShouldScanDelveInspects() then
     return
   end
@@ -412,7 +398,7 @@ QueueDelveInspectScan = function()
     return
   end
 
-  -- If a tank spec is already confirmed (player or cached inspect), stop scanning.
+  -- If a tank spec is already confirmed, stop scanning.
   if HasConfirmedDelveTank() then
     delveInspectLastResult = "tank-found-scan-stopped"
     return
@@ -465,8 +451,9 @@ local function CountTableEntries(t)
   return count
 end
 
--- Find all tanks in current group (returns table of {name, unitId})
-local function FindTanks()
+-- Find all tanks in current group (returns table of {name, unitId, class})
+-- skipDead leaves dead tanks out, as the settings window only lists living ones.
+local function FindTanks(skipDead)
   local alivePreferredTanks = {}
   local aliveOtherTanks = {}
   local deadPreferredTanks = {}
@@ -481,10 +468,12 @@ local function FindTanks()
   local function AddTank(unitId, raidIndex)
     local name = UnitName(unitId)
     if not name or name == "" then return false end
+    if skipDead and UnitIsDead(unitId) then return false end
 
     local tankInfo = {
       name = name,
-      unitId = unitId
+      unitId = unitId,
+      class = select(2, UnitClass(unitId))
     }
 
     local matchesPlayerParity = false
@@ -494,7 +483,7 @@ local function FindTanks()
     end
 
     -- Prioritize alive tanks, but keep dead tanks as backup
-    if UnitIsDead(unitId) or UnitIsGhost(unitId) then
+    if not skipDead and (UnitIsDead(unitId) or UnitIsGhost(unitId)) then
       if matchesPlayerParity then
         table.insert(deadPreferredTanks, tankInfo)
       else
@@ -522,11 +511,6 @@ local function FindTanks()
       end
     end
   elseif IsInGroup() then
-    -- Party units do not include the player, so include player explicitly.
-    if UnitGroupRolesAssigned("player") == "TANK" then
-      AddTank("player")
-    end
-
     for i = 1, GetNumSubgroupMembers() do
       local unitId = "party" .. i
       if UnitExists(unitId) and UnitGroupRolesAssigned(unitId) == "TANK" then
@@ -538,11 +522,6 @@ local function FindTanks()
     -- Use spec-aware detection for real players when inspect data is available.
     local totalFound = #alivePreferredTanks + #aliveOtherTanks + #deadPreferredTanks + #deadOtherTanks
     if totalFound == 0 and IsInDelve() then
-      local playerSpecId = GetPlayerSpecId()
-      if IsTankSpecId(playerSpecId) or (not playerSpecId and IsTankClassUnit("player")) then
-        AddTank("player")
-      end
-
       for i = 1, GetNumSubgroupMembers() do
         local unitId = "party" .. i
         if UnitExists(unitId) and UnitIsPlayer(unitId) and IsTankClassUnit(unitId) then
@@ -644,6 +623,18 @@ local function FindDelveCompanion()
   return nil
 end
 
+local function HasLivingPet()
+  return UnitExists("pet") and not UnitIsDead("pet")
+end
+
+-- Returns the Delve companion when the macro should use it: only with no player
+-- tanks, and for Hunters only without a living pet.
+local function GetUsableDelveCompanion(tanks)
+  if #tanks > 0 then return nil end
+  if playerClass == "HUNTER" and HasLivingPet() then return nil end
+  return FindDelveCompanion()
+end
+
 -- Get current profile type string
 local function GetProfileTypeString()
   if IsInRaid() then
@@ -655,7 +646,7 @@ local function GetProfileTypeString()
     return "Party"
   else
     -- Solo: check if hunter with pet
-    if playerClass == "HUNTER" and UnitExists("pet") and not UnitIsDead("pet") then
+    if playerClass == "HUNTER" and HasLivingPet() then
       return "Solo with pet"
     end
     if IsInDelve() then
@@ -665,37 +656,52 @@ local function GetProfileTypeString()
   end
 end
 
+-- Living redirect targets for the settings window (table of {name, class}).
+-- displayOnly marks Delve targets that should not get a quick select button.
+local function GetDisplayTargets()
+  local hunterHasPet = playerClass == "HUNTER" and HasLivingPet()
+  if not IsInGroup() then
+    if hunterHasPet and UnitName("pet") then
+      return { { name = UnitName("pet"), class = "HUNTER" } }
+    end
+    return {}
+  end
+
+  local tanks = FindTanks(true)
+  -- A dead tank still holds the macro, so check the full list before using a fallback.
+  if #tanks == 0 and IsInDelve() and #FindTanks() == 0 then
+    if hunterHasPet then
+      return { { name = UnitName("pet") or "Pet", class = "HUNTER", displayOnly = true } }
+    end
+    local companion = FindDelveCompanion()
+    if companion then
+      return { { name = companion.name, displayOnly = true } }
+    end
+  end
+  return tanks
+end
+
 -- Create or update macros
-function UpdateMacros(shouldPrintMessage)
+local function UpdateMacros(shouldPrintMessage)
   local tanks = FindTanks()
   local profileType = GetProfileTypeString()
-  local delveCompanion = FindDelveCompanion()
+  local delveCompanion = GetUsableDelveCompanion(tanks)
   
   -- Determine the current tank selection
-  local currentSelectedTank = SARDB.preferredTankName
+  local currentSelectedTank = DirtyTricksCharDB.preferredTankName
   if not currentSelectedTank and #tanks > 0 then
     currentSelectedTank = tanks[1].name
   end
   
   -- Special case: hunter with pet (always prefer pet over Delve companion)
-  if not currentSelectedTank and playerClass == "HUNTER" then
-    if UnitExists("pet") and not UnitIsDead("pet") then
-      currentSelectedTank = "pet"
-    end
+  if not currentSelectedTank and playerClass == "HUNTER" and HasLivingPet() then
+    currentSelectedTank = "pet"
   end
   
   -- Special case: Delve with no player tanks - use Delve companion
-  -- For Hunters: ONLY if they have no pet
-  -- For Rogues: Always use companion if no player tanks
-  -- Note: Delves with NPC companions (Brann) show IsInGroup() as true, so we check for Delve + no tanks
-  -- IMPORTANT: Only use companion if there are ZERO player tanks available
-  if not currentSelectedTank and IsInDelve() and #tanks == 0 and delveCompanion then
-    if playerClass == "ROGUE" then
-      currentSelectedTank = delveCompanion.name
-    elseif playerClass == "HUNTER" and (not UnitExists("pet") or UnitIsDead("pet")) then
-      -- Only use Delve companion if hunter has no pet
-      currentSelectedTank = delveCompanion.name
-    end
+  -- Note: Delves with NPC companions (Brann) show IsInGroup() as true
+  if not currentSelectedTank and delveCompanion then
+    currentSelectedTank = delveCompanion.name
   end
   
   -- Only print messages if explicitly requested or if the selection changed (but not during startup grace period)
@@ -713,177 +719,130 @@ function UpdateMacros(shouldPrintMessage)
   
   if shouldPrintOutput and currentSelectedTank then
     -- Show which tank is selected
-    -- Determine class-specific verb
     local verb = (playerClass == "HUNTER") and "Misdirecting to:" or "Tricks to:"
+    local targetText = nil
     
-    if SARDB.preferredTankName then
+    if DirtyTricksCharDB.preferredTankName then
       -- User has set a preferred tank
-      local preferredLabel = SARDB.preferredTankName
-      if SARDB.preferredTankName == "focus" then
+      local preferredLabel = DirtyTricksCharDB.preferredTankName
+      if DirtyTricksCharDB.preferredTankName == "focus" then
         preferredLabel = "Focus"
-      elseif SARDB.preferredTankName == "target" then
+      elseif DirtyTricksCharDB.preferredTankName == "target" then
         preferredLabel = UnitName("target") or "Target"
       end
-      local msg = ColorizeText("[Dirty Tricks]", ADDON_COLOR.r, ADDON_COLOR.g, ADDON_COLOR.b) .. " " ..
-                  ColorizeText(playerClass .. " - " .. verb, PROFILE_COLOR.r, PROFILE_COLOR.g, PROFILE_COLOR.b) .. " " ..
-                  ColorizeText(preferredLabel, 1, 1, 0.8)
-      print(msg)
+      targetText = ColorizeText(preferredLabel, 1, 1, 0.8)
     elseif #tanks > 0 then
       -- Auto-detected tanks
       local tankNames = {}
       for _, tank in ipairs(tanks) do
-        if tank and tank.name and tank.unitId then
-          local color = GetClassColorForUnit(tank.unitId)
-          table.insert(tankNames, ColorizeText(tank.name, color.r, color.g, color.b))
-        end
+        local color = GetClassColor(tank.class)
+        table.insert(tankNames, ColorizeText(tank.name, color.r, color.g, color.b))
       end
-      if #tankNames > 0 then
-        local msg = ColorizeText("[Dirty Tricks]", ADDON_COLOR.r, ADDON_COLOR.g, ADDON_COLOR.b) .. " " ..
-                    ColorizeText(playerClass .. " - " .. verb, PROFILE_COLOR.r, PROFILE_COLOR.g, PROFILE_COLOR.b) .. " " .. table.concat(tankNames, ", ")
-        print(msg)
-      end
+      targetText = table.concat(tankNames, ", ")
     elseif currentSelectedTank == "pet" then
-      -- Solo hunter with pet
-      local petName = UnitName("pet") or "Pet"
-      local msg = ColorizeText("[Dirty Tricks]", ADDON_COLOR.r, ADDON_COLOR.g, ADDON_COLOR.b) .. " " ..
-                  ColorizeText(playerClass .. " - " .. verb, PROFILE_COLOR.r, PROFILE_COLOR.g, PROFILE_COLOR.b) .. " " ..
-                  ColorizeText(petName, 1, 1, 0.8)
-      print(msg)
-    elseif delveCompanion and currentSelectedTank == delveCompanion.name then
+      -- Hunter with pet
+      targetText = ColorizeText(UnitName("pet") or "Pet", 1, 1, 0.8)
+    else
       -- Delve companion (Valeera, Brann, etc.)
-      local msg = ColorizeText("[Dirty Tricks]", ADDON_COLOR.r, ADDON_COLOR.g, ADDON_COLOR.b) .. " " ..
-                  ColorizeText(playerClass .. " - " .. verb, PROFILE_COLOR.r, PROFILE_COLOR.g, PROFILE_COLOR.b) .. " " ..
-                  ColorizeText(delveCompanion.name, 1, 1, 0.8)
-      print(msg)
+      targetText = ColorizeText(currentSelectedTank, 1, 1, 0.8)
     end
-    
+
+    print(CHAT_PREFIX .. " " ..
+          ColorizeText(playerClass .. " - " .. verb, PROFILE_COLOR.r, PROFILE_COLOR.g, PROFILE_COLOR.b) .. " " ..
+          targetText)
   end
   
-  for _, spellData in ipairs(MACRO_SPELLS) do
-    -- Skip spells not relevant to this class
-    local isRelevant = true
-    if (playerClass == "ROGUE" and spellData.id == 34477) or (playerClass == "HUNTER" and spellData.id == 57934) then
-      isRelevant = false
+  local spellData = MACRO_SPELLS[playerClass]
+  local spellName, icon = GetSpellInfoSafe(spellData.id, spellData.fallbackName)
+
+  -- Build macro name
+  local macroName = MACRO_PREFIX .. spellName
+
+  -- Build macro body with conditional targeting
+  local body = string.format(MACRO_TEMPLATE, spellName)
+
+  if playerClass == "HUNTER" and HasLivingPet() and (not IsInGroup() or #tanks == 0) then
+    -- Prefer pet only when solo or when no tank target exists.
+    body = body .. MACRO_PET_TARGET_TEMPLATE
+  elseif delveCompanion then
+    -- In Delve with no player tanks - use companion
+    body = body .. string.format(MACRO_TARGET_TEMPLATE, delveCompanion.unitId)
+  elseif DirtyTricksCharDB.preferredTankName then
+    -- If preferred tank is set, use that instead of auto-detection
+    body = body .. string.format(MACRO_TARGET_TEMPLATE, DirtyTricksCharDB.preferredTankName)
+  else
+    -- Add tank targets from auto-detection (includes dead tanks)
+    -- The [@unit,help,nodead] conditional in macro will skip dead tanks automatically
+    for _, tank in ipairs(tanks) do
+      body = body .. string.format(MACRO_TARGET_TEMPLATE, tank.unitId)
     end
-    
-    if isRelevant then
-      local spellName, icon = GetSpellInfoSafe(spellData.id, spellData.fallbackName)
-      if spellName then
-        -- Build macro name
-        local macroName = MACRO_PREFIX .. spellName
+  end
 
-        -- Build macro body with conditional targeting
-        local body = string.format(MACRO_TEMPLATE, spellName)
+  -- Add player as fallback
+  body = body .. string.format(MACRO_TARGET_TEMPLATE, "player")
 
-        -- Determine if we should use Delve companion (ONLY if no player tanks exist)
-        -- For Hunters: also requires no pet
-        local useDelveCompanion = false
-        if IsInDelve() and #tanks == 0 and delveCompanion then
-          if playerClass == "ROGUE" then
-            useDelveCompanion = true
-          elseif playerClass == "HUNTER" and (not UnitExists("pet") or UnitIsDead("pet")) then
-            useDelveCompanion = true
-          end
-        end
+  -- Complete the macro
+  body = body .. " " .. spellName
 
-        -- Special-case: Hunter with Misdirection
-        -- Priority: tanks > Delve companion > pet > player in groups,
-        -- and pet > player while solo.
-        if spellData.id == 34477 and playerClass == "HUNTER" then
-          -- Prefer pet only when solo or when no tank target exists.
-          if UnitExists("pet") and not UnitIsDead("pet") and (not IsInGroup() or #tanks == 0) then
-            body = body .. MACRO_PET_TARGET_TEMPLATE
-          elseif useDelveCompanion then
-            -- No pet, in Delve, no player tanks - use companion
-            body = body .. string.format(MACRO_TARGET_TEMPLATE, delveCompanion.unitId)
-          else
-            -- No pet, use regular tank targeting
-            if SARDB.preferredTankName then
-              body = body .. string.format(MACRO_TARGET_TEMPLATE, SARDB.preferredTankName)
-            else
-              for _, tank in ipairs(tanks) do
-                if tank and tank.unitId then
-                  body = body .. string.format(MACRO_TARGET_TEMPLATE, tank.unitId)
-                end
-              end
-            end
-          end
-        -- Special-case: Rogue in Delve with no player tanks - target Delve companion
-        elseif spellData.id == 57934 and useDelveCompanion then
-          body = body .. string.format(MACRO_TARGET_TEMPLATE, delveCompanion.unitId)
-        else
-          -- If preferred tank is set, use that instead of auto-detection
-          if SARDB.preferredTankName then
-            if SARDB.preferredTankName == "focus" or SARDB.preferredTankName == "target" then
-              body = body .. string.format(MACRO_TARGET_TEMPLATE, SARDB.preferredTankName)
-            else
-              body = body .. string.format(MACRO_TARGET_TEMPLATE, SARDB.preferredTankName)
-            end
-          else
-            -- Add tank targets from auto-detection (includes dead tanks)
-            -- The [@unit,help,nodead] conditional in macro will skip dead tanks automatically
-            for _, tank in ipairs(tanks) do
-              if tank and tank.unitId then
-                body = body .. string.format(MACRO_TARGET_TEMPLATE, tank.unitId)
-              end
-            end
-          end
-        end
+  -- Get existing macro
+  local existingMacro, _, existingBody = GetMacroInfo(macroName)
 
-        -- Add player as fallback
-        body = body .. string.format(MACRO_TARGET_TEMPLATE, "player")
+  -- Trim whitespace for comparison
+  if existingBody then
+    existingBody = strtrim(existingBody)
+  end
 
-        -- Complete the macro
-        body = body .. " " .. spellName
+  -- Create or update the macro - ONLY print on actual changes
+  local action = nil
+  if not existingMacro then
+    CreateMacro(macroName, icon, body)
+    action = "Created macro:"
+  elseif existingBody ~= body then
+    EditMacro(macroName, macroName, icon, body)
+    action = "Macro updated:"
+  end
 
-        -- Get existing macro
-        local existingMacro, _, existingBody = GetMacroInfo(macroName)
-
-        -- Trim whitespace for comparison
-        if existingBody then
-          existingBody = existingBody:gsub("^%s+", ""):gsub("%s+$", "")
-        end
-
-        -- Create or update the macro - ONLY print on actual changes
-        if not existingMacro then
-          CreateMacro(macroName, icon, body)
-          local msg = ColorizeText("[Dirty Tricks]", ADDON_COLOR.r, ADDON_COLOR.g, ADDON_COLOR.b) .. " " ..
-                      ColorizeText("Created macro:", STATUS_COLOR.r, STATUS_COLOR.g, STATUS_COLOR.b) .. " " ..
-                      macroName .. " " .. ColorizeText("(" .. profileType .. ")", PROFILE_COLOR.r, PROFILE_COLOR.g, PROFILE_COLOR.b)
-          NotifyPrint(msg)
-        elseif existingBody ~= body then
-          EditMacro(macroName, macroName, icon, body)
-          local msg = ColorizeText("[Dirty Tricks]", ADDON_COLOR.r, ADDON_COLOR.g, ADDON_COLOR.b) .. " " ..
-                      ColorizeText("Macro updated:", STATUS_COLOR.r, STATUS_COLOR.g, STATUS_COLOR.b) .. " " ..
-                      macroName .. " " .. ColorizeText("(" .. profileType .. ")", PROFILE_COLOR.r, PROFILE_COLOR.g, PROFILE_COLOR.b)
-          NotifyPrint(msg)
-        end
-      end
-    end
+  if action then
+    NotifyPrint(CHAT_PREFIX .. " " ..
+                ColorizeText(action, STATUS_COLOR.r, STATUS_COLOR.g, STATUS_COLOR.b) .. " " ..
+                macroName .. " " .. ColorizeText("(" .. profileType .. ")", PROFILE_COLOR.r, PROFILE_COLOR.g, PROFILE_COLOR.b))
   end
 end
 
 -- Event frame for group changes
 local updateTimer = nil
+local updateTimerDue = nil -- when updateTimer fires
+local lastRequestDue = 0 -- when the latest request wanted its refresh
 local updateQueued = false
 local pendingPrint = false
 local pendingBypassRaidSettle = false
-local pendingDelay = nil
+local RunQueuedUpdate
 
-local function RunQueuedUpdate()
+-- Keeps a single timer running; a new one replaces the old one.
+local function ScheduleUpdate(due)
+  if updateTimer then updateTimer:Cancel() end
+  updateTimerDue = due
+  updateTimer = C_Timer.NewTimer(math.max(due - GetTime(), 0), function()
+    updateTimer = nil
+    RunQueuedUpdate()
+    -- Requests made while waiting may need a moment longer before their data is ready.
+    if not updateTimer and lastRequestDue > updateTimerDue then
+      ScheduleUpdate(lastRequestDue)
+    end
+  end)
+end
+
+RunQueuedUpdate = function()
+  if ns.RefreshSettings then ns.RefreshSettings() end
+
   if not SARDB.enabled then return end
-  if InCombatLockdown and InCombatLockdown() then
+  if InCombatLockdown() then
     updateQueued = true
     return
   end
 
-  local now = GetTime()
-  if IsInRaid() and not pendingBypassRaidSettle and raidSettleUntil > now then
-    local waitTime = raidSettleUntil - now
-    updateTimer = C_Timer.After(waitTime, function()
-      updateTimer = nil
-      RunQueuedUpdate()
-    end)
+  if IsInRaid() and not pendingBypassRaidSettle and raidSettleUntil > GetTime() then
+    ScheduleUpdate(raidSettleUntil)
     return
   end
 
@@ -894,29 +853,18 @@ local function RunQueuedUpdate()
   UpdateMacros(shouldPrint)
 end
 
+-- Requests made close together share one refresh.
 RequestUpdateMacros = function(shouldPrint, options)
   options = options or {}
   pendingPrint = pendingPrint or shouldPrint
   pendingBypassRaidSettle = pendingBypassRaidSettle or options.bypassRaidSettle
 
-  local requestedDelay = options.delay
-  if type(requestedDelay) ~= "number" or requestedDelay < 0 then
-    requestedDelay = DEFAULT_UPDATE_DELAY
+  local due = GetTime() + (options.delay or DEFAULT_UPDATE_DELAY)
+  lastRequestDue = math.max(lastRequestDue, due)
+
+  if not updateTimer or due < updateTimerDue then
+    ScheduleUpdate(due)
   end
-
-  if not pendingDelay or requestedDelay < pendingDelay then
-    pendingDelay = requestedDelay
-  end
-
-  if updateTimer then return end
-
-  local delay = pendingDelay or DEFAULT_UPDATE_DELAY
-  pendingDelay = nil
-
-  updateTimer = C_Timer.After(delay, function()
-    updateTimer = nil
-    RunQueuedUpdate()
-  end)
 end
 
 local function HandleGroupStateTransition()
@@ -925,8 +873,8 @@ local function HandleGroupStateTransition()
 
   if wasInGroup and not inGroup then
     -- Forced targets are group-scoped; clear them when returning to solo.
-    if SARDB.preferredTankName then
-      SARDB.preferredTankName = nil
+    if DirtyTricksCharDB.preferredTankName then
+      DirtyTricksCharDB.preferredTankName = nil
     end
   end
 
@@ -959,7 +907,7 @@ local function HandleInspectReady(guid)
   delveInspectLastTargetName = pending.unitName or delveInspectLastTargetName
 
   local unitId = FindPartyUnitByGUID(guid)
-  if unitId and GetInspectSpecialization then
+  if unitId then
     local specId = GetInspectSpecialization(unitId)
     if specId and specId > 0 then
       delveInspectSpecByGUID[guid] = specId
@@ -973,15 +921,11 @@ local function HandleInspectReady(guid)
     delveInspectLastResult = "ready:missing"
   end
 
-  if ClearInspectPlayer then
-    ClearInspectPlayer()
-  end
+  ClearInspectPlayer()
 
   QueueDelveInspectScan()
   RequestUpdateMacros(false, { delay = 0.05, bypassRaidSettle = true })
 end
-
-DirtyTricksRequestUpdateMacros = RequestUpdateMacros
 
 Addon:RegisterEvent("GROUP_JOINED")
 Addon:RegisterEvent("GROUP_ROSTER_UPDATE")
@@ -990,7 +934,9 @@ Addon:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 Addon:RegisterEvent("PLAYER_REGEN_ENABLED")
 Addon:RegisterEvent("PLAYER_ALIVE")
 Addon:RegisterEvent("PLAYER_UNGHOST")
-Addon:RegisterEvent("UNIT_PET")
+if playerClass == "HUNTER" then
+  Addon:RegisterUnitEvent("UNIT_PET", "player")
+end
 Addon:RegisterEvent("READY_CHECK")
 Addon:RegisterEvent("INSPECT_READY")
 Addon:SetScript("OnEvent", function(self, event, ...)
@@ -1038,9 +984,21 @@ Addon:SetScript("OnEvent", function(self, event, ...)
 end)
 
 -- Slash commands
+local function PrintHelp()
+  print(CHAT_PREFIX .. " Commands:")
+  print("  /dirtytricks - Toggle settings window")
+  print("  /dirtytricks toggle - Enable or disable the addon")
+  print("  /dirtytricks settank <name> - Set preferred tank")
+  print("  /dirtytricks cleartank - Clear preferred tank")
+  print("  /dirtytricks minimap - Toggle minimap icon")
+  print("  /dirtytricks delve [on|off] - Toggle Delve functionality")
+  print("  /dirtytricks debug - Print debug info")
+end
+
 SLASH_SAR1 = "/dirtytricks"
 SlashCmdList["SAR"] = function(msg)
-  local cmd, rest = msg:match("^(%S*)%s*(.-)$")
+  local cmd, rest = strtrim(msg):match("^(%S*)%s*(.-)$")
+  cmd = cmd:lower()
   local profileType = GetProfileTypeString()
   
   -- If no command given, open settings dialog
@@ -1058,19 +1016,24 @@ SlashCmdList["SAR"] = function(msg)
   if cmd == "toggle" then
     SARDB.enabled = not SARDB.enabled
     local status = SARDB.enabled and ColorizeText("Enabled", 0.3, 0.8, 0.3) or ColorizeText("Disabled", 1, 0.3, 0.3)
-    print(ColorizeText("[Dirty Tricks]", ADDON_COLOR.r, ADDON_COLOR.g, ADDON_COLOR.b) .. " Addon " .. status)
+    print(CHAT_PREFIX .. " Addon " .. status)
     if SARDB.enabled then RequestUpdateMacros(true) end
-  elseif cmd == "settank" and rest ~= "" then
-    SARDB.preferredTankName = TrimString(rest)
-    local msg = ColorizeText("[Dirty Tricks]", ADDON_COLOR.r, ADDON_COLOR.g, ADDON_COLOR.b) .. " " ..
+    if ns.RefreshSettings then ns.RefreshSettings() end
+  elseif cmd == "settank" and rest == "" then
+    print(CHAT_PREFIX .. " Usage: /dirtytricks settank <name>")
+  elseif cmd == "settank" then
+    local unitToken = rest:lower()
+    if unitToken == "focus" or unitToken == "target" then rest = unitToken end
+    DirtyTricksCharDB.preferredTankName = rest
+    local msg = CHAT_PREFIX .. " " ..
                 ColorizeText(playerClass .. " - " .. profileType, PROFILE_COLOR.r, PROFILE_COLOR.g, PROFILE_COLOR.b) .. " | " ..
                 ColorizeText("Preferred tank set to:", STATUS_COLOR.r, STATUS_COLOR.g, STATUS_COLOR.b) .. " " ..
-                ColorizeText(SARDB.preferredTankName, 1, 1, 0.8)
+                ColorizeText(DirtyTricksCharDB.preferredTankName, 1, 1, 0.8)
     print(msg)
     RequestUpdateMacros(true)
   elseif cmd == "cleartank" then
-    SARDB.preferredTankName = nil
-    local msg = ColorizeText("[Dirty Tricks]", ADDON_COLOR.r, ADDON_COLOR.g, ADDON_COLOR.b) .. " " ..
+    DirtyTricksCharDB.preferredTankName = nil
+    local msg = CHAT_PREFIX .. " " ..
                 ColorizeText(playerClass .. " - " .. profileType, PROFILE_COLOR.r, PROFILE_COLOR.g, PROFILE_COLOR.b) .. " | " ..
                 ColorizeText("Using auto-detection", STATUS_COLOR.r, STATUS_COLOR.g, STATUS_COLOR.b)
     print(msg)
@@ -1078,8 +1041,9 @@ SlashCmdList["SAR"] = function(msg)
   elseif cmd == "minimap" or cmd == "icon" then
     if DirtyTricks_ToggleMinimapIcon then
       DirtyTricks_ToggleMinimapIcon()
+      if ns.RefreshSettings then ns.RefreshSettings() end
     else
-      print(ColorizeText("[Dirty Tricks]", ADDON_COLOR.r, ADDON_COLOR.g, ADDON_COLOR.b) .. " Minimap icon not available.")
+      print(CHAT_PREFIX .. " Minimap icon not available.")
     end
   elseif cmd == "delve" or cmd == "toggledelve" or cmd == "delveoff" then
     local loweredRest = rest and rest:lower() or ""
@@ -1094,7 +1058,7 @@ SlashCmdList["SAR"] = function(msg)
     end
 
     local delveStatus = SARDB.disableDelve and ColorizeText("Disabled", 1, 0.35, 0.35) or ColorizeText("Enabled", 0.35, 1, 0.35)
-    print(ColorizeText("[Dirty Tricks]", ADDON_COLOR.r, ADDON_COLOR.g, ADDON_COLOR.b) .. " Delve functionality " .. delveStatus)
+    print(CHAT_PREFIX .. " Delve functionality " .. delveStatus)
     RequestUpdateMacros(true)
   elseif cmd == "debug" then
     -- Debug information for troubleshooting
@@ -1108,7 +1072,7 @@ SlashCmdList["SAR"] = function(msg)
     print("  In Group: " .. ColorizeText(tostring(IsInGroup()), 1, 1, 0.8))
     print("  Profile: " .. ColorizeText(profileType, 1, 1, 0.8))
     if playerClass == "HUNTER" then
-      local hasPet = UnitExists("pet") and not UnitIsDead("pet")
+      local hasPet = HasLivingPet()
       print("  Has Pet: " .. ColorizeText(tostring(hasPet), 1, 1, 0.8))
       if hasPet then
         print("  Pet Name: " .. ColorizeText(UnitName("pet") or "Unknown", 1, 1, 0.8))
@@ -1117,7 +1081,7 @@ SlashCmdList["SAR"] = function(msg)
     local tanks = FindTanks()
     local pendingGuid, pending = GetActiveDelveInspectPending()
     print("  Tanks Found: " .. ColorizeText(tostring(#tanks), 1, 1, 0.8))
-    print("  Preferred Tank: " .. ColorizeText(tostring(SARDB.preferredTankName or "None"), 1, 1, 0.8))
+    print("  Preferred Tank: " .. ColorizeText(tostring(DirtyTricksCharDB.preferredTankName or "None"), 1, 1, 0.8))
     print("  Raid Parity Preference: " .. ColorizeText(tostring(SARDB.preferRaidParityTank), 1, 1, 0.8))
     print("  Delve Inspect Session: " .. ColorizeText(tostring(delveInspectSessionKey or "None"), 1, 1, 0.8))
     print("  Delve Inspect Pending: " .. ColorizeText(tostring(CountTableEntries(delveInspectPendingByGUID)), 1, 1, 0.8))
@@ -1144,7 +1108,7 @@ SlashCmdList["SAR"] = function(msg)
       if #tanks > 0 then
         print("  Tank Order:")
         for i, tank in ipairs(tanks) do
-          local raidIndex = UnitInRaid and UnitInRaid(tank.unitId) or nil
+          local raidIndex = UnitInRaid(tank.unitId)
           local tankSubgroup = GetRaidSubgroupForUnit(tank.unitId, raidIndex)
           local subgroupText = tankSubgroup and tostring(tankSubgroup) or "?"
           print("    " .. i .. ". " .. ColorizeText(tank.name, 1, 1, 0.8) .. " (group " .. subgroupText .. ")")
@@ -1162,9 +1126,7 @@ SlashCmdList["SAR"] = function(msg)
         print("  Companion Role: " .. ColorizeText(role or "none", 1, 1, 0.8))
         
         -- Show if companion will be used
-        local willUse = (#tanks == 0) and (playerClass == "ROGUE" or 
-                        (playerClass == "HUNTER" and (not UnitExists("pet") or UnitIsDead("pet"))))
-        if willUse then
+        if GetUsableDelveCompanion(tanks) then
           print("  Will Use Companion: " .. ColorizeText("YES (no player tanks)", 0.3, 1, 0.3))
         else
           if #tanks > 0 then
@@ -1197,16 +1159,21 @@ SlashCmdList["SAR"] = function(msg)
       end
     end
   elseif cmd == "help" then
-    print(ColorizeText("[Dirty Tricks]", ADDON_COLOR.r, ADDON_COLOR.g, ADDON_COLOR.b) .. " Commands:")
-    print("  /dirtytricks - Toggle settings window")
-    print("  /dirtytricks toggle - Enable or disable the addon")
-    print("  /dirtytricks settank <name> - Set preferred tank")
-    print("  /dirtytricks cleartank - Clear preferred tank")
-    print("  /dirtytricks minimap - Toggle minimap icon")
-    print("  /dirtytricks delve [on|off] - Toggle Delve functionality")
-    print("  /dirtytricks debug - Print debug info")
+    PrintHelp()
+  else
+    print(CHAT_PREFIX .. " Unknown command: " .. cmd)
+    PrintHelp()
   end
 end
+
+-- Shared with Settings.lua
+ns.EnsureSavedVars = EnsureSavedVars
+ns.RequestUpdateMacros = RequestUpdateMacros
+ns.NotifyPrint = NotifyPrint
+ns.ColorizeText = ColorizeText
+ns.GetClassColor = GetClassColor
+ns.GetProfileTypeString = GetProfileTypeString
+ns.GetDisplayTargets = GetDisplayTargets
 
 -- Initialize on load
 RequestUpdateMacros(false)
