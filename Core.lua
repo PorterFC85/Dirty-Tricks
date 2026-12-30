@@ -452,8 +452,7 @@ local function CountTableEntries(t)
 end
 
 -- Find all tanks in current group (returns table of {name, unitId, class})
--- skipDead leaves dead tanks out, as the settings window only lists living ones.
-local function FindTanks(skipDead)
+local function FindTanks()
   local alivePreferredTanks = {}
   local aliveOtherTanks = {}
   local deadPreferredTanks = {}
@@ -468,7 +467,6 @@ local function FindTanks(skipDead)
   local function AddTank(unitId, raidIndex)
     local name = UnitName(unitId)
     if not name or name == "" then return false end
-    if skipDead and UnitIsDead(unitId) then return false end
 
     local tankInfo = {
       name = name,
@@ -483,7 +481,7 @@ local function FindTanks(skipDead)
     end
 
     -- Prioritize alive tanks, but keep dead tanks as backup
-    if not skipDead and (UnitIsDead(unitId) or UnitIsGhost(unitId)) then
+    if UnitIsDead(unitId) or UnitIsGhost(unitId) then
       if matchesPlayerParity then
         table.insert(deadPreferredTanks, tankInfo)
       else
@@ -656,29 +654,36 @@ local function GetProfileTypeString()
   end
 end
 
--- Living redirect targets for the settings window (table of {name, class}).
--- displayOnly marks Delve targets that should not get a quick select button.
-local function GetDisplayTargets()
-  local hunterHasPet = playerClass == "HUNTER" and HasLivingPet()
-  if not IsInGroup() then
-    if hunterHasPet and UnitName("pet") then
-      return { { name = UnitName("pet"), class = "HUNTER" } }
-    end
-    return {}
+-- What the macro points at right now, for the settings window. Checks sources in
+-- the same order as UpdateMacros. source is "pet", "companion", "forced", "tank"
+-- or nil when there is no target.
+local function GetRedirectInfo()
+  local spellData = MACRO_SPELLS[playerClass]
+  local spellName, icon = GetSpellInfoSafe(spellData.id, spellData.fallbackName)
+  local tanks = FindTanks()
+  local info = { spellName = spellName, icon = icon, tanks = tanks }
+
+  if playerClass == "HUNTER" and HasLivingPet() and #tanks == 0 then
+    info.source = "pet"
+    info.name = UnitName("pet") or "Pet"
+    return info
   end
 
-  local tanks = FindTanks(true)
-  -- A dead tank still holds the macro, so check the full list before using a fallback.
-  if #tanks == 0 and IsInDelve() and #FindTanks() == 0 then
-    if hunterHasPet then
-      return { { name = UnitName("pet") or "Pet", class = "HUNTER", displayOnly = true } }
-    end
-    local companion = FindDelveCompanion()
-    if companion then
-      return { { name = companion.name, displayOnly = true } }
-    end
+  local companion = GetUsableDelveCompanion(tanks)
+  local forcedName = DirtyTricksCharDB.preferredTankName
+  if companion then
+    info.source = "companion"
+    info.name = companion.name
+  elseif forcedName then
+    info.source = "forced"
+    info.name = forcedName
+    info.class = select(2, UnitClass(forcedName))
+  elseif tanks[1] then
+    info.source = "tank"
+    info.name = tanks[1].name
+    info.class = tanks[1].class
   end
-  return tanks
+  return info
 end
 
 -- Create or update macros
@@ -1174,7 +1179,7 @@ ns.NotifyPrint = NotifyPrint
 ns.ColorizeText = ColorizeText
 ns.GetClassColor = GetClassColor
 ns.GetProfileTypeString = GetProfileTypeString
-ns.GetDisplayTargets = GetDisplayTargets
+ns.GetRedirectInfo = GetRedirectInfo
 
 -- Initialize on load
 RequestUpdateMacros(false)
