@@ -49,15 +49,38 @@ local function SetColor(texture, color, alpha)
   texture:SetColorTexture(color[1], color[2], color[3], alpha or 1)
 end
 
--- Draws a filled box with a one pixel edge. Covers the frame; callers can
+-- At many UI scales one interface unit is less than one screen pixel, so an edge
+-- one unit wide can vanish. Edges are sized in whole screen pixels instead, and
+-- resized whenever the window opens or the scale changes.
+local edgeUpdaters = {}
+
+local function UpdateEdges(dialog)
+  local _, screenHeight = GetPhysicalScreenSize()
+  local pixel = 768 / screenHeight / dialog:GetEffectiveScale()
+  -- The extra 2% keeps rounding from dropping a pixel.
+  local thickness = (math.max(1, math.floor(1 / pixel + 0.5)) + 0.02) * pixel
+  for _, update in ipairs(edgeUpdaters) do update(thickness) end
+end
+
+-- Stops the game from rounding each side of a thin texture on its own.
+local function DisableSnapping(texture)
+  texture:SetSnapToPixelGrid(false)
+  texture:SetTexelSnappingBias(0)
+end
+
+-- Draws a filled box with a thin edge. Covers the frame; callers can
 -- re-anchor the edge, and the fill follows. Returns both textures.
 local function CreatePanel(frame, fillColor, edgeColor)
   local edge = frame:CreateTexture(nil, "BACKGROUND", nil, -2)
   edge:SetAllPoints()
   SetColor(edge, edgeColor)
   local fill = frame:CreateTexture(nil, "BACKGROUND", nil, -1)
-  fill:SetPoint("TOPLEFT", edge, "TOPLEFT", 1, -1)
-  fill:SetPoint("BOTTOMRIGHT", edge, "BOTTOMRIGHT", -1, 1)
+  DisableSnapping(edge)
+  DisableSnapping(fill)
+  table.insert(edgeUpdaters, function(thickness)
+    fill:SetPoint("TOPLEFT", edge, "TOPLEFT", thickness, -thickness)
+    fill:SetPoint("BOTTOMRIGHT", edge, "BOTTOMRIGHT", -thickness, thickness)
+  end)
   SetColor(fill, fillColor)
   return fill, edge
 end
@@ -116,11 +139,13 @@ end
 
 local function CreateHeading(dialog, y, label)
   local text = CreateText(dialog, 14, COLORS.accent)
-  text:SetPoint("TOPLEFT", MARGIN, y)
+  text:SetPoint("LEFT", dialog, "TOPLEFT", MARGIN, y - 8)
   text:SetText(label)
   local line = dialog:CreateTexture(nil, "ARTWORK")
   line:SetPoint("LEFT", text, "RIGHT", 12, 0)
-  line:SetSize(CONTENT_WIDTH - text:GetStringWidth() - 12, 1)
+  line:SetPoint("RIGHT", dialog, "TOPRIGHT", -MARGIN, y - 8)
+  DisableSnapping(line)
+  table.insert(edgeUpdaters, function(thickness) line:SetHeight(thickness) end)
   SetColor(line, COLORS.edge)
 end
 
@@ -162,7 +187,7 @@ local function CreateSettingsDialog()
   dialog:SetPoint("CENTER")
   dialog:SetFrameStrata("DIALOG")
   dialog:Hide()
-  CreatePanel(dialog, { 0.07, 0.07, 0.09 }, COLORS.edge)
+  local background = CreatePanel(dialog, { 0.07, 0.07, 0.09 }, COLORS.edge)
 
   -- Allow Escape key to close this dialog like native panels.
   table.insert(UISpecialFrames, "DirtyTricksSettingsDialog")
@@ -176,13 +201,17 @@ local function CreateSettingsDialog()
 
   local Refresh -- defined below
 
-  -- Full-width strip between two heights, inside the window edge
+  -- Full-width strip inside the window edge. A height of 1 is a thin line.
   local function CreateBand(top, height, color)
     local band = dialog:CreateTexture(nil, "BORDER")
-    band:SetPoint("TOPLEFT", 1, -top)
-    band:SetPoint("TOPRIGHT", -1, -top)
+    band:SetPoint("TOPLEFT", background, "TOPLEFT", 0, 1 - top)
+    band:SetPoint("TOPRIGHT", background, "TOPRIGHT", 0, 1 - top)
     band:SetHeight(height)
     SetColor(band, color)
+    if height == 1 then
+      DisableSnapping(band)
+      table.insert(edgeUpdaters, function(thickness) band:SetHeight(thickness) end)
+    end
   end
 
   -- Title bar
@@ -210,10 +239,9 @@ local function CreateSettingsDialog()
   local iconFrame = CreateFrame("Frame", nil, dialog)
   iconFrame:SetPoint("TOPLEFT", MARGIN, -68)
   iconFrame:SetSize(52, 52)
-  CreatePanel(iconFrame, COLORS.input, COLORS.inputEdge)
+  local iconBackground = CreatePanel(iconFrame, COLORS.input, COLORS.inputEdge)
   local spellIcon = iconFrame:CreateTexture(nil, "ARTWORK")
-  spellIcon:SetPoint("TOPLEFT", 1, -1)
-  spellIcon:SetPoint("BOTTOMRIGHT", -1, 1)
+  spellIcon:SetAllPoints(iconBackground)
   spellIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
   local tag = CreateFrame("Frame", nil, dialog)
@@ -450,7 +478,12 @@ local function CreateSettingsDialog()
     announcementsCheck:SetChecked(SARDB.announcements)
   end
 
-  dialog:SetScript("OnShow", function()
+  dialog:RegisterEvent("UI_SCALE_CHANGED")
+  dialog:RegisterEvent("DISPLAY_SIZE_CHANGED")
+  dialog:SetScript("OnEvent", UpdateEdges)
+
+  dialog:SetScript("OnShow", function(self)
+    UpdateEdges(self)
     Refresh()
     ShowPreferredTank()
   end)
