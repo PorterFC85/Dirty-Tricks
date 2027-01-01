@@ -35,4 +35,11 @@ copilot -p $task -s --no-ask-user --model auto --max-ai-credits 30 --allow-tool=
 
 These options don't approve commits or pushes. Never add `--allow-all` or `--yolo`.
 
+## In the cloud
+Copilot is only on the user's PC. If the `copilot` command is missing, as in a cloud thread:
+- Do the main work yourself. Don't install Copilot or ask for a sign-in.
+- Leave out only simple, separate extras that fit the "Hand over" list, and only if the work is complete and correct without them.
+- End your reply with "Ready for Copilot": one ready-to-paste brief per extra, written as in step 2, naming the project and branch. Tell the user to paste it into a Code session on their PC. If there are none, leave this out.
+
+## If it fails
 If it exits with an error, run it again without `-s`, which hides messages such as a missing sign-in. If Copilot isn't signed in or is out of credits, say so in one line and do the task yourself.
