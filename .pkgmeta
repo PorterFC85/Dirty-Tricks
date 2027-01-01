@@ -8,5 +8,7 @@ ignore:
   - .github
   - .gitattributes
   - .pkgmeta
+  - AGENTS.md
+  - CLAUDE.md
   - README.md
   - CHANGELOG.md
