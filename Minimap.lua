@@ -16,9 +16,6 @@ if playerClass ~= "ROGUE" and playerClass ~= "HUNTER" then
   return
 end
 
-if not SARDB then SARDB = { enabled = true, preferredTankName = nil } end
-if not SARDB.minimap then SARDB.minimap = { hide = false, angle = 225 } end
-
 local ICON_TEXTURES = {
   ROGUE = "Interface\\Icons\\Ability_Rogue_TricksOfTheTrade",
   HUNTER = "Interface\\Icons\\Ability_Hunter_Misdirection"
@@ -27,7 +24,7 @@ local ICON_TEXTURES = {
 local IconDB = LibStub("LibDataBroker-1.1"):NewDataObject("DirtyTricks", {
   type = "data source",
   text = "Dirty Tricks",
-  icon = ICON_TEXTURES[playerClass] or "Interface\\Icons\\INV_Misc_QuestionMark",
+  icon = ICON_TEXTURES[playerClass],
   OnClick = function()
     if DirtyTricksSettingsDialog then
       if DirtyTricksSettingsDialog:IsShown() then
@@ -73,21 +70,7 @@ loader:RegisterEvent("ADDON_LOADED")
 loader:SetScript("OnEvent", function(self, event, addonName)
   if addonName ~= ADDON_NAME then return end
   
-  local LibStub = _G.LibStub
-  if not LibStub then
-    print("[Dirty Tricks] LibStub not found")
-    self:UnregisterEvent("ADDON_LOADED")
-    return
-  end
-  
-  local LibDBIcon = LibStub("LibDBIcon-1.0", true)
-  if not LibDBIcon then
-    print("[Dirty Tricks] LibDBIcon-1.0 not found")
-    self:UnregisterEvent("ADDON_LOADED")
-    return
-  end
-  
-  local button = LibDBIcon:Register("DirtyTricks", IconDB, SARDB.minimap)
+  local button = LibStub("LibDBIcon-1.0"):Register("DirtyTricks", IconDB, SARDB.minimap)
   if not button then
     -- Silent failure - icon may already be registered on reload
     self:UnregisterEvent("ADDON_LOADED")
